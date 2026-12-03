@@ -1,17 +1,6 @@
-name: Deploy to GitHub Pages
-on:
-  push:
-    branches: [main]
-permissions:
-  contents: read
-  pages: write
-  id-token: write
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,9 +8,20 @@ jobs:
           node-version: 20
       - run: npm ci
       - run: npm run build
-      - uses: actions/configure-pages@v5
+      # THIS is the critical step — must exist and path must be correct
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: './dist'
+          path: './dist'   # <-- confirm dist/index.html exists locally
+
+  deploy:
+    needs: build           # <-- required if separate job
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
