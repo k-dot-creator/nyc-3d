@@ -23,6 +23,8 @@
         user-select: none;
       }
       #hud b { color: #ffd27a; }
+      #view { color: #ffd27a; min-height: 1.5em; }
+      #view:not(:empty) { margin-top: 2px; }
       #help {
         position: fixed;
         right: 16px;
@@ -41,11 +43,12 @@
     <div id="hud">
       <div>NEW YORK CITY · <b id="clock">--:--</b></div>
       <div id="phase">dawn</div>
+      <div id="view"></div>
     </div>
     <div id="help">
       drag · orbit &nbsp;|&nbsp; wheel · zoom<br/>
       1 · cinematic &nbsp; 2 · day &nbsp; 3 · night<br/>
-      space · pause time
+      4-9 · landmarks &nbsp;|&nbsp; space · pause time
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

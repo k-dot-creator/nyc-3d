@@ -18,10 +18,33 @@ export interface Landmarks {
   beacons: THREE.Points;
 }
 
-export function createLandmarks(night: THREE.IUniform<number>): Landmarks {
+/** A cylinder stretched between two points — used for limbs and cables. */
+function limb(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  rBottom: number,
+  rTop: number,
+  material: THREE.Material
+): THREE.Mesh {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(rTop, rBottom, len, 8),
+    material
+  );
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    dir.normalize()
+  );
+  mesh.castShadow = true;
+  return mesh;
+}
+
+export function createLandmarks(windowLight: THREE.IUniform<number>): Landmarks {
   const group = new THREE.Group();
   const beacons: BeaconSpec[] = [];
-  const windowMat = createBuildingMaterial(night);
+  const windowMat = createBuildingMaterial(windowLight);
 
   const stone = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 0.9 });
 
@@ -81,8 +104,9 @@ export function createLandmarks(night: THREE.IUniform<number>): Landmarks {
       color: 0xd8dde6,
       metalness: 0.95,
       roughness: 0.24,
-      emissive: new THREE.Color(0x2a3550),
-      emissiveIntensity: 0.5,
+      // Floodlit at night: a soft silver glow, not a blue neon cone.
+      emissive: new THREE.Color(0x7d879b),
+      emissiveIntensity: 0.35,
     });
 
     // Sunburst crown: stacked shrinking cones
@@ -164,14 +188,31 @@ export function createLandmarks(night: THREE.IUniform<number>): Landmarks {
     statue.position.set(-120, 0, 470);
 
     const island = new THREE.Mesh(
-      new THREE.CylinderGeometry(15, 17, 2.4, 24),
+      new THREE.CylinderGeometry(16, 19, 3.2, 28),
       new THREE.MeshStandardMaterial({ color: 0x3c4550, roughness: 1 })
     );
-    island.position.y = -0.6;
+    island.position.y = -0.8;
+    island.receiveShadow = true;
     statue.add(island);
 
-    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(9, 11, 9), stone);
-    pedestal.position.y = 5.5;
+    // Star Island fort: a low stone apron under the pedestal
+    const fort = new THREE.Mesh(
+      new THREE.CylinderGeometry(11, 12.5, 2.2, 8),
+      new THREE.MeshStandardMaterial({ color: 0x6d675c, roughness: 0.95 })
+    );
+    fort.position.y = 1.1;
+    fort.castShadow = true;
+    fort.receiveShadow = true;
+    statue.add(fort);
+
+    // Pedestal: stepped stone block
+    const pedestalBase = new THREE.Mesh(new THREE.BoxGeometry(12, 1.6, 12), stone);
+    pedestalBase.position.y = 2.9;
+    pedestalBase.castShadow = true;
+    statue.add(pedestalBase);
+
+    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(8.6, 8.6, 8.6), stone);
+    pedestal.position.y = 8;
     pedestal.castShadow = true;
     statue.add(pedestal);
 
@@ -181,42 +222,100 @@ export function createLandmarks(night: THREE.IUniform<number>): Landmarks {
       metalness: 0.2,
     });
 
-    const robe = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 3.0, 12, 12), copper);
-    robe.position.y = 17;
+    // --- Body ---------------------------------------------------------------
+    const V = (x: number, y: number, z: number): THREE.Vector3 =>
+      new THREE.Vector3(x, y, z);
+
+    // Robe, widening toward the hem
+    const robe = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 3.1, 12, 14), copper);
+    robe.position.y = 17.5;
     robe.castShadow = true;
     statue.add(robe);
 
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.6, 5, 10), copper);
-    torso.position.y = 25.5;
+    // Vertical folds in the robe. The skirt tapers from 3.1 at the hem to
+    // 1.75 at the waist, so each fold follows that slope and pokes out of
+    // the surface rather than sitting flat on it.
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const foot = new THREE.Vector3(Math.cos(a) * 3.22, 11.7, Math.sin(a) * 3.22);
+      const tip = new THREE.Vector3(Math.cos(a) * 1.9, 23.4, Math.sin(a) * 1.9);
+      statue.add(limb(foot, tip, 0.3, 0.12, copper));
+    }
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.7, 5.4, 12), copper);
+    torso.position.y = 26.2;
+    torso.castShadow = true;
     statue.add(torso);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 12), copper);
-    head.position.y = 29.2;
+    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(1.3, 14, 10), copper);
+    shoulders.position.y = 28.7;
+    shoulders.scale.set(1.15, 0.72, 0.85);
+    shoulders.castShadow = true;
+    statue.add(shoulders);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.62, 1, 10), copper);
+    neck.position.y = 29.7;
+    statue.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), copper);
+    head.position.y = 30.9;
+    head.scale.set(0.92, 1.08, 0.95);
+    head.castShadow = true;
     statue.add(head);
 
+    // Seven-ray crown
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 2;
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.6, 4), copper);
-      spike.position.set(Math.cos(a) * 1.1, 31.0, Math.sin(a) * 1.1);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.15, 1.9, 4), copper);
+      spike.position.set(Math.cos(a) * 0.92, 31.9, Math.sin(a) * 0.92);
+      spike.rotation.set(Math.sin(a) * 0.28, 0, -Math.cos(a) * 0.28);
       statue.add(spike);
     }
 
-    // Raised arm + torch
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 7, 8), copper);
-    arm.position.set(2.4, 27.5, 0);
-    arm.rotation.z = -0.55;
-    statue.add(arm);
+    // --- Torch arm (her right, on +x) ---------------------------------------
+    const shoulderR = V(1.15, 28.4, 0.1);
+    const elbowR = V(2.55, 29.1, 0.05);
+    const handR = V(3.85, 30.5, 0);
+    statue.add(limb(shoulderR, elbowR, 0.46, 0.4, copper));
+    statue.add(limb(elbowR, handR, 0.4, 0.32, copper));
 
-    const torch = new THREE.Mesh(
-      new THREE.ConeGeometry(0.9, 2.6, 8),
+    // Torch: a stem, a cup and a flame that the hand actually holds
+    const torchStem = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.9, 8), copper);
+    torchStem.position.set(3.95, 30.9, 0);
+    statue.add(torchStem);
+
+    const torchCup = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.28, 0.75, 10), copper);
+    torchCup.position.set(3.98, 31.7, 0);
+    statue.add(torchCup);
+
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.62, 2.6, 10),
       new THREE.MeshStandardMaterial({
         color: 0xffd27a,
         emissive: new THREE.Color(0xff9a33),
-        emissiveIntensity: 1.6,
+        emissiveIntensity: 2.2,
+        roughness: 0.6,
       })
     );
-    torch.position.set(4.9, 30.6, 0);
-    statue.add(torch);
+    flame.position.set(3.98, 33.1, 0);
+    statue.add(flame);
+
+    const flameGlow = new THREE.PointLight(0xff9a33, 14, 60, 2);
+    flameGlow.position.set(3.98, 33.1, 0);
+    statue.add(flameGlow);
+
+    // --- Tablet arm (her left, on -x) ---------------------------------------
+    const shoulderL = V(-1.15, 28.4, 0.1);
+    const elbowL = V(-1.95, 26.3, 0.3);
+    const handL = V(-1.75, 24.4, 0.85);
+    statue.add(limb(shoulderL, elbowL, 0.46, 0.4, copper));
+    statue.add(limb(elbowL, handL, 0.4, 0.32, copper));
+
+    const tablet = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.3, 0.32), copper);
+    tablet.position.set(-1.62, 24.7, 1.15);
+    tablet.rotation.set(0.12, -0.22, 0.08);
+    tablet.castShadow = true;
+    statue.add(tablet);
 
     group.add(statue);
   }

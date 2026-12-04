@@ -98,50 +98,68 @@ const windowGLSL = /* glsl */ `
   varying vec3 vNycPos;
   varying vec3 vNycNormal;
   varying float vNycSeed;
-  uniform float uNight;
+  uniform float uWindow;
 
   float nycHash(vec2 p, float s) {
     return fract(sin(dot(p, vec2(127.1, 311.7)) + s * 17.13) * 43758.5453);
   }
 
-  float nycDetail(vec3 p) {
-    return smoothstep(1200.0, 280.0, distance(cameraPosition, p));
+  // Screen-space size of one window cell. Once a cell shrinks below roughly
+  // a pixel the grid can only alias, so fade the pattern out instead of
+  // letting distant towers shimmer.
+  float nycCellFootprint(vec2 cell) {
+    vec2 fw = fwidth(cell);
+    return clamp(1.0 - (max(fw.x, fw.y) - 0.16) * 1.4, 0.0, 1.0);
   }
 
   float nycWinMask(vec3 p, vec3 n) {
-    if (n.y > 0.6) return 0.0;
     float u = abs(n.x) > 0.5 ? p.z : p.x;
     float v = p.y;
     vec2 cell = vec2(u, v) / vec2(2.6, 3.2);
+
+    // Derivatives have to be taken outside the branch below.
+    float footprint = nycCellFootprint(cell);
+    if (n.y > 0.6) return 0.0;
+
     vec2 f = fract(cell);
     float wx = smoothstep(0.14, 0.24, f.x) * (1.0 - smoothstep(0.70, 0.80, f.x));
     float wy = smoothstep(0.22, 0.30, f.y) * (1.0 - smoothstep(0.72, 0.80, f.y));
-    return wx * wy * nycDetail(p);
+    return wx * wy * footprint;
   }
 
   vec3 nycWindowEmit(vec3 p, vec3 n, float seed) {
-    if (n.y > 0.6) return vec3(0.0);
     float u = abs(n.x) > 0.5 ? p.z : p.x;
     float v = p.y;
     vec2 cell = vec2(u, v) / vec2(2.6, 3.2);
     vec2 f = fract(cell);
     vec2 id = floor(cell);
+
+    // Derivatives have to be taken outside the branch below.
+    float footprint = nycCellFootprint(cell);
+    if (n.y > 0.6) return vec3(0.0);
+
     float wx = smoothstep(0.14, 0.24, f.x) * (1.0 - smoothstep(0.70, 0.80, f.x));
     float wy = smoothstep(0.22, 0.30, f.y) * (1.0 - smoothstep(0.72, 0.80, f.y));
     float mask = wx * wy;
-    float detail = nycDetail(p);
 
     float face = (abs(n.x) > 0.5 ? 31.0 : 0.0) + (n.z > 0.0 ? 7.0 : 0.0);
     float h = nycHash(id + vec2(face, 0.0), seed);
-    float lit = step(0.57, h);
-    float warmMix = step(0.5, fract(h * 9.7));
-    vec3 c = mix(vec3(1.0, 0.77, 0.48), vec3(0.76, 0.86, 1.0), warmMix);
-    c *= 0.6 + 0.4 * fract(h * 27.3);
-    return c * mask * lit * 2.6 * (0.35 + 0.65 * detail);
+
+    // Roughly a quarter of the windows are on, and whole floors tend to
+    // share a state — empty offices give the towers their broken profile.
+    float floorLit = step(0.3, nycHash(vec2(floor(v / 3.2), face), seed * 1.7));
+    float lit = step(0.72, h) * floorLit;
+
+    float warmMix = step(0.62, fract(h * 9.7));
+    vec3 c = mix(vec3(1.0, 0.79, 0.52), vec3(0.78, 0.87, 1.0), warmMix);
+    c *= 0.4 + 0.6 * fract(h * 27.3);
+    return c * mask * lit * 1.15 * footprint;
   }
 `;
 
-export function createBuildingMaterial(night: THREE.IUniform<number>): THREE.MeshStandardMaterial {
+export function createBuildingMaterial(
+  windowLight: THREE.IUniform<number>
+): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -150,7 +168,7 @@ export function createBuildingMaterial(night: THREE.IUniform<number>): THREE.Mes
   });
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uNight = night;
+    shader.uniforms.uWindow = windowLight;
 
     shader.vertexShader =
       "attribute float aSeed;\nvarying vec3 vNycPos;\nvarying vec3 vNycNormal;\nvarying float vNycSeed;\n" +
@@ -175,20 +193,20 @@ export function createBuildingMaterial(night: THREE.IUniform<number>): THREE.Mes
         .replace(
           "#include <roughnessmap_fragment>",
           `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, 0.08, nycWin);`
+          roughnessFactor = mix(roughnessFactor, 0.3, nycWin);`
         )
         .replace(
           "#include <metalnessmap_fragment>",
           `#include <metalnessmap_fragment>
-          metalnessFactor = mix(metalnessFactor, 0.85, nycWin);`
+          metalnessFactor = mix(metalnessFactor, 0.5, nycWin);`
         )
         .replace(
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
-          totalEmissiveRadiance += nycWindowEmit(vNycPos, vNycNormal, vNycSeed) * uNight;`
+          totalEmissiveRadiance += nycWindowEmit(vNycPos, vNycNormal, vNycSeed) * uWindow;`
         );
   };
-  mat.customProgramCacheKey = () => "nyc-windows-v1";
+  mat.customProgramCacheKey = () => "nyc-windows-v2";
   return mat;
 }
 
@@ -227,7 +245,7 @@ function planTiers(spec: BuildingSpec, rand: () => number): Tier[] {
 
 export function buildBuildings(
   specs: BuildingSpec[],
-  night: THREE.IUniform<number>
+  windowLight: THREE.IUniform<number>
 ): CityBuild {
   const mainParts: THREE.BufferGeometry[] = [];
   const detailParts: THREE.BufferGeometry[] = [];
@@ -313,7 +331,7 @@ export function buildBuildings(
 
   const mergedMain = mergeGeometries(mainParts, false);
   if (!mergedMain) throw new Error("city merge failed");
-  const material = createBuildingMaterial(night);
+  const material = createBuildingMaterial(windowLight);
   const mesh = new THREE.Mesh(mergedMain, material);
   mesh.castShadow = true;
   mesh.receiveShadow = true;

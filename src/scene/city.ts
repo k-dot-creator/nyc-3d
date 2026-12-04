@@ -48,7 +48,7 @@ function buildingColor(z: number, rand: () => number): THREE.Color {
 }
 
 export function createCity(opts: {
-  night: THREE.IUniform<number>;
+  windowLight: THREE.IUniform<number>;
   water: Water;
 }): City {
   const group = new THREE.Group();
@@ -154,7 +154,7 @@ export function createCity(opts: {
   // Sidewalk slabs (merged into one draw call)
   // -------------------------------------------------------------------------
   const slabParts: THREE.BufferGeometry[] = [];
-  const slabBase = new THREE.Color("#6b6f77");
+  const slabBase = new THREE.Color("#5c6067");
   for (const x of LAYOUT.columns) {
     for (const z of LAYOUT.rows) {
       if (isPark(x, z)) continue;
@@ -262,13 +262,13 @@ export function createCity(opts: {
   // -------------------------------------------------------------------------
   // Procedural buildings (merged)
   // -------------------------------------------------------------------------
-  const cityBuild = buildBuildings(specs, opts.night);
+  const cityBuild = buildBuildings(specs, opts.windowLight);
   group.add(cityBuild.mesh, cityBuild.details, cityBuild.beacons);
 
   // -------------------------------------------------------------------------
   // Landmarks + traffic
   // -------------------------------------------------------------------------
-  const landmarks = createLandmarks(opts.night);
+  const landmarks = createLandmarks(opts.windowLight);
   group.add(landmarks.group, landmarks.beacons);
 
   const traffic = createTraffic();

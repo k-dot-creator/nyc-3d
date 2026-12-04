@@ -99,6 +99,9 @@ export function createTraffic(): Traffic {
         dummy.position.set(s, 0.05, car.lane);
       }
       dummy.quaternion.copy(car.quaternion);
+      // Scale is shared with the other instanced meshes below, so it has
+      // to be reset for every car.
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       carMesh.setMatrixAt(i, dummy.matrix);
     }
@@ -166,6 +169,41 @@ export function createTraffic(): Traffic {
   group.add(poleMesh, headMesh);
 
   // -------------------------------------------------------------------------
+  // Pools of lamplight on the road. Without them the streets are a black
+  // void at night and the city looks like it is floating.
+  // -------------------------------------------------------------------------
+  const poolTex = makeRadialTexture();
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: poolTex,
+    color: new THREE.Color(0xffb968),
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  const poolGeo = new THREE.PlaneGeometry(1, 1);
+  poolGeo.rotateX(-Math.PI / 2);
+  const poolMesh = new THREE.InstancedMesh(poolGeo, poolMat, lamps.length);
+  poolMesh.frustumCulled = false;
+  poolMesh.renderOrder = 2;
+
+  const poolDummy = new THREE.Object3D();
+  for (let i = 0; i < lamps.length; i++) {
+    const lamp = lamps[i];
+    poolDummy.position.set(
+      lamp.x + Math.cos(lamp.rotY) * 2.5,
+      0.12,
+      lamp.z - Math.sin(lamp.rotY) * 2.5
+    );
+    poolDummy.rotation.set(0, 0, 0);
+    poolDummy.scale.set(26, 1, 26);
+    poolDummy.updateMatrix();
+    poolMesh.setMatrixAt(i, poolDummy.matrix);
+  }
+  group.add(poolMesh);
+
+  // -------------------------------------------------------------------------
   let elapsed = 0;
 
   const update = (dt: number, darkness: number): void => {
@@ -173,7 +211,26 @@ export function createTraffic(): Traffic {
     updateCars(elapsed);
     carMat.emissiveIntensity = darkness * 0.22;
     headMat.emissiveIntensity = darkness * 2.4;
+    poolMat.opacity = darkness * 0.7;
   };
 
   return { group, update };
+}
+
+/** Soft radial falloff used for the pools of lamplight. */
+function makeRadialTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("2D canvas unavailable");
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, "rgba(255,255,255,0.85)");
+  g.addColorStop(0.35, "rgba(255,255,255,0.32)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }

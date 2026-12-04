@@ -3,7 +3,7 @@ import { DayNightCycle } from "./cycle";
 import { SkySystem } from "./sky";
 import { Water } from "./water";
 import { createCity, City } from "./city";
-import { CameraRig } from "./cameraRig";
+import { CameraRig, VIEWPOINTS } from "./cameraRig";
 import { createPost, Post } from "./post";
 
 export class CityScene {
@@ -21,12 +21,14 @@ export class CityScene {
   private moon: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private ambient: THREE.AmbientLight;
-  private night: THREE.IUniform<number> = { value: 0 };
+  /** 0 by day, 1 once the office lights are on. */
+  private windowLight: THREE.IUniform<number> = { value: 0 };
 
   private elapsed = 0;
   private last = performance.now();
   private hudClock: HTMLElement | null;
   private hudPhase: HTMLElement | null;
+  private hudView: HTMLElement | null;
 
   constructor(container: HTMLElement) {
     // --- Renderer ----------------------------------------------------------
@@ -83,18 +85,19 @@ export class CityScene {
     this.water = new Water();
     this.scene.add(this.water.mesh);
 
-    this.city = createCity({ night: this.night, water: this.water });
+    this.city = createCity({ windowLight: this.windowLight, water: this.water });
     this.scene.add(this.city.group);
 
     this.rig = new CameraRig(this.camera, this.renderer.domElement);
 
-    // Optional URL overrides for sharing/inspection: ?t=21.5&cam=orbit
+    // Optional URL overrides for sharing/inspection: ?t=21.5&cam=orbit&pause=1
     const params = new URLSearchParams(window.location.search);
     const tParam = params.get("t");
     if (tParam !== null) {
       const hours = Number.parseFloat(tParam);
       if (Number.isFinite(hours)) this.cycle.hours = ((hours % 24) + 24) % 24;
     }
+    if (params.get("pause") === "1") this.cycle.paused = true;
     if (params.get("cam") === "orbit") this.rig.exitCinematic();
 
     // --- Post --------------------------------------------------------------
@@ -102,6 +105,7 @@ export class CityScene {
 
     this.hudClock = document.getElementById("clock");
     this.hudPhase = document.getElementById("phase");
+    this.hudView = document.getElementById("view");
 
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
@@ -125,8 +129,8 @@ export class CityScene {
     const dusk = cycle.duskFactor;
     const sunDir = cycle.sunDirection;
 
-    // Shared night uniform for building windows
-    this.night.value = dark;
+    // Shared uniform driving every lit window in the city.
+    this.windowLight.value = cycle.windowLight;
 
     // --- Sun / moon / fill ------------------------------------------------
     this.sun.position.copy(sunDir).multiplyScalar(520);
@@ -139,13 +143,15 @@ export class CityScene {
     this.moon.intensity = dark * 0.4;
 
     this.hemi.color.copy(this.sky.colors.top);
-    this.hemi.groundColor.set(0x2f2a24).lerp(new THREE.Color(0x05060a), dark);
-    this.hemi.intensity = 0.18 + day * 0.5;
+    this.hemi.groundColor.set(0x2f2a24).lerp(new THREE.Color(0x1c1510), dark);
+    this.hemi.intensity = 0.22 + day * 0.46;
 
-    this.ambient.intensity = 0.06 + day * 0.1 + dark * 0.02;
+    // At night the fill light comes from the city itself, so it goes warm.
+    this.ambient.color.set(0x8899bb).lerp(new THREE.Color(0x5a4630), dark);
+    this.ambient.intensity = 0.06 + day * 0.1 + dark * 0.07;
 
     // --- Sky / water / fog ------------------------------------------------
-    this.sky.update(cycle);
+    this.sky.update(cycle, dt);
 
     const wu = this.water.uniforms;
     wu.uTime.value = this.elapsed;
@@ -164,8 +170,10 @@ export class CityScene {
     this.city.update(dt, this.elapsed, dark);
     this.rig.update(dt);
 
-    this.renderer.toneMappingExposure = 0.9 + dark * 0.3;
-    this.post.bloom.strength = 0.28 + dark * 0.55 + dusk * 0.12;
+    // Night is lit by the city itself, so exposure stays low and the bloom
+    // stays restrained — otherwise every lit window turns into a white blob.
+    this.renderer.toneMappingExposure = 0.95 + day * 0.12 - dark * 0.14;
+    this.post.bloom.strength = 0.2 + dark * 0.22 + dusk * 0.08;
     this.post.update(this.elapsed);
     this.post.composer.render();
 
@@ -176,6 +184,7 @@ export class CityScene {
         ? `${cycle.phaseLabel} · paused`
         : cycle.phaseLabel;
     }
+    if (this.hudView) this.hudView.textContent = this.rig.currentView;
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -190,6 +199,11 @@ export class CityScene {
     } else if (e.code === "Space") {
       e.preventDefault();
       this.cycle.paused = !this.cycle.paused;
+    } else {
+      // 4..9 jump to the landmark viewpoints.
+      const digit = e.code.startsWith("Digit") ? Number(e.code.slice(5)) : 0;
+      const view = VIEWPOINTS[digit - 4];
+      if (view) this.rig.focusOn(view);
     }
   };
 

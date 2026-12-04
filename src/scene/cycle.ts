@@ -1,6 +1,19 @@
 import * as THREE from "three";
 
 /**
+ * Smoothstep that tolerates reversed edges (edge0 > edge1).
+ *
+ * THREE.MathUtils.smoothstep early-returns on the edge order, so asking it
+ * for a descending ramp yields a hard step instead of a fade. The same is
+ * true of GLSL's built-in, where reversed edges are undefined behaviour.
+ * Every ramp below is descending, so they all go through this helper.
+ */
+function sstep(x: number, edge0: number, edge1: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
  * Pure time-of-day state for the 24h cycle.
  * No lights, no materials — just hours, sun direction and blend factors.
  */
@@ -32,33 +45,58 @@ export class DayNightCycle {
     return new THREE.Vector3(Math.cos(a), Math.sin(a), 0.32).normalize();
   }
 
-  /** Unit vector toward the moon (roughly opposite the sun). */
+  /**
+   * Unit vector toward the moon.
+   *
+   * A full moon rides opposite the sun: it clears the horizon as the sun
+   * sets, crosses overhead around midnight and sets with the sunrise.
+   */
   get moonDirection(): THREE.Vector3 {
     const a = this.sunAngle + Math.PI;
-    return new THREE.Vector3(Math.cos(a) * 0.9, Math.sin(a) * 0.75 + 0.25, -0.3).normalize();
+    return new THREE.Vector3(Math.cos(a) * 0.9, Math.sin(a) * 0.9 + 0.12, -0.3).normalize();
+  }
+
+  /** How far above the horizon the moon sits, 0..1. */
+  get moonElevation(): number {
+    return Math.max(0, this.moonDirection.y);
   }
 
   /** 0 = night, 1 = full day. */
   get dayFactor(): number {
-    return THREE.MathUtils.smoothstep(this.sunElevation, -0.08, 0.3);
+    return sstep(this.sunElevation, -0.1, 0.18);
   }
 
   /** 0 = day, 1 = full night. */
   get darkness(): number {
-    return 1 - THREE.MathUtils.smoothstep(this.sunElevation, -0.18, 0.12);
+    return 1 - sstep(this.sunElevation, -0.22, 0.02);
   }
 
-  /** Peaks when the sun sits near the horizon (sunrise / sunset). */
+  /**
+   * Peaks when the sun sits on the horizon.
+   *
+   * The band is deliberately wide — it rises from 0.35 below the horizon and
+   * falls off 0.25 above it — so sunrise and sunset read as a slow, warm
+   * transition rather than a switch. On the default cycle speed that is
+   * roughly an hour and a half of world time either side of the horizon.
+   */
   get duskFactor(): number {
     const e = this.sunElevation;
-    const nearHorizon = 1 - Math.min(1, Math.abs(e) / 0.3);
-    const aboveHorizon = THREE.MathUtils.smoothstep(e, -0.22, 0.02);
-    return THREE.MathUtils.clamp(nearHorizon * aboveHorizon, 0, 1);
+    return sstep(e, -0.35, 0) * (1 - sstep(e, 0, 0.25));
+  }
+
+  /**
+   * How lit the building windows are.
+   *
+   * Distinct from `darkness`: office lights come on once the sun is down,
+   * not while it is still sitting on the horizon.
+   */
+  get windowLight(): number {
+    return sstep(this.sunElevation, -0.04, -0.2);
   }
 
   /** 0..1 visibility of the sun disc. */
   get sunVisibility(): number {
-    return THREE.MathUtils.smoothstep(this.sunElevation, -0.03, 0.08);
+    return sstep(this.sunElevation, -0.02, 0.06);
   }
 
   get clockLabel(): string {
@@ -68,14 +106,15 @@ export class DayNightCycle {
   }
 
   get phaseLabel(): string {
+    // Hour bands that line up with the sun arc used above: the sun clears
+    // the horizon at 06:00 and sets at 18:00, twilight runs about 1.4h past.
     const h = this.hours % 24;
-    if (h < 5) return "night";
-    if (h < 7) return "dawn";
+    if (h < 4.6 || h >= 19.4) return "night";
+    if (h < 6.6) return "dawn";
     if (h < 11) return "morning";
     if (h < 15) return "midday";
-    if (h < 17.5) return "afternoon";
-    if (h < 19.5) return "golden hour";
-    if (h < 21) return "dusk";
-    return "night";
+    if (h < 16.8) return "afternoon";
+    if (h < 18.4) return "golden hour";
+    return "dusk";
   }
 }

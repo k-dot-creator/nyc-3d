@@ -35,15 +35,23 @@ const skyFrag = /* glsl */ `
     float below = smoothstep(0.02, -0.22, h);
     col = mix(col, uGround, below);
 
-    // Warm band hugging the horizon at dawn/dusk
+    // Warm band hugging the horizon. It is strongest on the sun's side of
+    // the sky and only slightly warm everywhere else, the way a real
+    // twilight gradient behaves.
+    vec3 sunFlat = normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-5);
+    vec3 dirFlat = normalize(vec3(dir.x, 0.0, dir.z) + 1e-5);
+    float toward = clamp(dot(dirFlat, sunFlat), 0.0, 1.0);
     float band = pow(clamp(1.0 - abs(h), 0.0, 1.0), 6.0);
-    col += uSunColor * band * uDusk * 0.22;
+    col += uSunColor * band * uDusk * (0.10 + 0.5 * pow(toward, 2.0));
 
-    // Sun disc + glow
+    // Sun disc + tight glow + broad scattering halo
     float sd = clamp(dot(dir, uSunDir), 0.0, 1.0);
     float disc = smoothstep(0.99935, 0.99975, sd);
     float glow = pow(sd, 220.0);
-    col += uSunColor * (disc * 18.0 + glow * 2.2) * uSunVisibility;
+    float halo = pow(sd, 30.0);
+    col += uSunColor
+         * (disc * 18.0 + glow * 2.2 + halo * (0.1 + 0.55 * uDusk))
+         * uSunVisibility;
 
     // Moon disc (crisp, cool)
     float md = clamp(dot(dir, uMoonDir), 0.0, 1.0);
@@ -192,7 +200,7 @@ export class SkySystem {
   }
 
   /** Push cycle-derived colors/positions into uniforms. */
-  update(cycle: DayNightCycle): void {
+  update(cycle: DayNightCycle, dt: number): void {
     const day = cycle.dayFactor;
     const dark = cycle.darkness;
     const dusk = cycle.duskFactor;
@@ -206,8 +214,8 @@ export class SkySystem {
     const gndDay = new THREE.Color("#5a6472");
     const gndNight = new THREE.Color("#04060a");
 
-    this.colors.top.copy(topNight).lerp(topDay, day).lerp(topDusk, dusk * 0.75);
-    this.colors.horizon.copy(horNight).lerp(horDay, day).lerp(horDusk, dusk);
+    this.colors.top.copy(topNight).lerp(topDay, day).lerp(topDusk, dusk * 0.8);
+    this.colors.horizon.copy(horNight).lerp(horDay, day).lerp(horDusk, dusk * 0.82);
     this.colors.ground.copy(gndNight).lerp(gndDay, day * 0.6);
 
     this.domeUniforms.uTop.value.copy(this.colors.top);
@@ -219,7 +227,8 @@ export class SkySystem {
       .set("#fff3de")
       .lerp(new THREE.Color("#ff8a45"), Math.min(1, dusk * 1.1));
     this.domeUniforms.uSunVisibility.value = cycle.sunVisibility;
-    this.domeUniforms.uMoonVisibility.value = dark * 0.85;
+    this.domeUniforms.uMoonVisibility.value =
+      dark * Math.min(1, Math.max(0, (cycle.moonElevation - 0.02) / 0.16));
     this.domeUniforms.uDusk.value = dusk;
 
     // Stars: fade with night, slow rotation
@@ -236,10 +245,10 @@ export class SkySystem {
 
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
-      c.position.x += this.cloudSpeed[i] * 0.016;
+      c.position.x += this.cloudSpeed[i] * dt;
       if (c.position.x > 2400) c.position.x = -2400;
     }
-    this.elapsed += 1 / 60;
+    this.elapsed += dt;
   }
 }
 
